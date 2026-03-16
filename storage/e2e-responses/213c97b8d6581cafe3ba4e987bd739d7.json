@@ -1,0 +1,30 @@
+{
+  "requestHash": "0xb532386901805f5731b443283119103d83eadf6d69428378a29e06057ebfcd9b",
+  "agentId": 42,
+  "tag": "swap@1",
+  "finalScore": 100,
+  "verifierResults": [
+    {
+      "name": "MandateIntegrityVerifier",
+      "score": 100,
+      "notes": [
+        "All required fields present (25/25)",
+        "Deadline valid (25/25)",
+        "Server signature valid (25/25)",
+        "Client signature valid (25/25)"
+      ]
+    },
+    {
+      "name": "SwapReceiptVerifier",
+      "score": 100,
+      "notes": [
+        "chainId matches (20/20)",
+        "tokenIn matches (20/20)",
+        "tokenOut matches (20/20)",
+        "amountIn meets mandate requirement (20/20)",
+        "amountOut meets minimum output (20/20)"
+      ]
+    }
+  ],
+  "responseTimestamp": "2026-03-16T19:34:21.799Z"
+}

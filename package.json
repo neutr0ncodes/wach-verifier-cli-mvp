@@ -1,0 +1,31 @@
+{
+  "name": "solution-2",
+  "version": "1.0.0",
+  "description": "",
+  "main": "index.js",
+  "scripts": {
+    "start": "node dist/index.js",
+    "build": "tsc -b",
+    "dev": "npm run build && npm run start",
+    "trust": "node dist/trust/cli.js",
+    "e2e": "tsc -b && node dist/e2e.js",
+    "submit-onchain": "tsc -b && node dist/submit-onchain.js",
+    "register-agent": "tsc -b && node dist/register-agent.js"
+  },
+  "keywords": [],
+  "author": "",
+  "license": "ISC",
+  "type": "module",
+  "devDependencies": {
+    "@types/express": "^5.0.6",
+    "@types/node": "^25.5.0",
+    "typescript": "^5.9.3"
+  },
+  "dependencies": {
+    "@quillai-network/mandates-core": "^0.1.6",
+    "dotenv": "^17.3.1",
+    "ethers": "^6.16.0",
+    "express": "^5.2.1",
+    "pino": "^10.3.1"
+  }
+}
