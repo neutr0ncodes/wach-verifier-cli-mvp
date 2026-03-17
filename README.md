@@ -6,24 +6,6 @@ A minimal verification protocol on top of the [ERC-8004](https://eips.ethereum.o
 - An **action receipt** (agent’s execution evidence)
 - **Ranking** derived from Mandate core attributes (primitive-specific fields)
 
-## Architecture
-
-```mermaid
-flowchart TD
-    Agent["Agent (owner of agentId)"] -->|"1. validationRequest(routerAddr, agentId, requestURI, requestHash)"| VR["ERC-8004 Validation Registry"]
-    VR -->|"2. emit ValidationRequest event"| Router["Router Service (validatorAddress)"]
-    Router -->|"3. fetch requestURI"| Storage["IPFS / HTTP storage"]
-    Storage -->|"4. payload: mandate + receipt"| Router
-    Router -->|"5a. route by mandate.core.kind"| IV["Mandate Integrity Verifier"]
-    Router -->|"5b. route by mandate.core.kind"| SV["Swap@1 Receipt Verifier"]
-    IV -->|"6a. score: 0-100 + notes"| Router
-    SV -->|"6b. score: 0-100 + notes"| Router
-    Router -->|"7. average(scores) -> finalScore"| Router
-    Router -->|"8. upload response payload"| Storage2["Response storage"]
-    Router -->|"9. validationResponse(...)"| VR
-    CLI["Trust CLI"] -->|"getSummary / getAgentValidations"| VR
-```
-
 ## Components
 
 | Component | Description |
@@ -243,14 +225,11 @@ src/
 
 4. The **Integrity Verifier** is already registered for `"*"`, so it runs for every kind. Your primitive verifier runs only when `mandate.core.kind === "myPrimitive@1"`.
 
-## Sybil Resistance
 
-- **Identity Registry check**: Before scoring, the router checks that `agentId` is registered in the ERC-8004 Identity Registry (`ownerOf(agentId) !== 0`). If not, the request is rejected.
-- **Rate limiting**: Per `agentId`, at most 10 validation requests per minute are processed; excess requests are skipped.
 
 ## Contract Addresses
 
-Network defaults are in `src/contracts/addresses.ts`. The Validation Registry is still **unstable** per the ERC-8004 spec; on some networks its address may be zero. Set `VALIDATION_REGISTRY_ADDRESS` to a deployed contract when available.
+Network defaults are in `src/contracts/addresses.ts`. The Validation Registry is still **unstable** per the ERC-8004 spec; on some networks its address may be zero. 
 
 ## License
 
