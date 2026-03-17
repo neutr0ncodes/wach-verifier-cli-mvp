@@ -3,10 +3,15 @@
   "version": "1.0.0",
   "description": "",
   "main": "index.js",
+  "bin": {
+    "wach": "dist/cli.js"
+  },
   "scripts": {
     "start": "node dist/index.js",
     "build": "tsc -b",
     "dev": "npm run build && npm run start",
+    "cli": "node dist/cli.js",
+    "wach": "node dist/cli.js",
     "trust": "node dist/trust/cli.js",
     "e2e": "tsc -b && node dist/e2e.js",
     "submit-onchain": "tsc -b && node dist/submit-onchain.js",
@@ -23,6 +28,7 @@
   },
   "dependencies": {
     "@quillai-network/mandates-core": "^0.1.6",
+    "commander": "^14.0.3",
     "dotenv": "^17.3.1",
     "ethers": "^6.16.0",
     "express": "^5.2.1",

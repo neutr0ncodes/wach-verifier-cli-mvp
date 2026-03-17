@@ -13,6 +13,8 @@
  */
 
 import "dotenv/config";
+import { resolve } from "node:path";
+import { fileURLToPath } from "node:url";
 import { JsonRpcProvider, Contract } from "ethers";
 import { VALIDATION_REGISTRY_ABI } from "../contracts/abi.js";
 import { ADDRESSES } from "../contracts/addresses.js";
@@ -38,42 +40,22 @@ async function fetchRouterBreakdown(
   }
 }
 
-function parseArgs(): { agentId: number; validatorAddress?: string; network?: string } {
-  const args = process.argv.slice(2);
-  let agentId: number | undefined;
-  let validatorAddress: string | undefined;
-  let network: string | undefined;
-
-  for (let i = 0; i < args.length; i++) {
-    if (args[i] === "--agent-id" && args[i + 1] !== undefined) {
-      agentId = parseInt(args[i + 1]!, 10);
-      i++;
-    } else if (args[i] === "--validator" && args[i + 1] !== undefined) {
-      validatorAddress = args[i + 1];
-      i++;
-    } else if (args[i] === "--network" && args[i + 1] !== undefined) {
-      network = args[i + 1];
-      i++;
-    }
-  }
-
-  if (agentId === undefined || Number.isNaN(agentId) || agentId < 0) {
-    console.error("Usage: ts-node src/trust/cli.ts --agent-id <number> [--validator <address>] [--network <network>]");
-    process.exit(1);
-  }
-
-  const out: { agentId: number; validatorAddress?: string; network?: string } = { agentId };
-  if (validatorAddress !== undefined) out.validatorAddress = validatorAddress;
-  if (network !== undefined) out.network = network;
-  return out;
+export interface TrustOptions {
+  agentId: number;
+  validatorAddress?: string;
+  network?: string;
+  rpcUrl?: string;
+  registryAddress?: string;
+  routerHttpUrl?: string;
 }
 
-async function main(): Promise<void> {
-  const { agentId, validatorAddress, network } = parseArgs();
+async function main(opts: TrustOptions): Promise<void> {
+  const { agentId, validatorAddress, network } = opts;
+  const rpcUrl = opts.rpcUrl ?? process.env.RPC_URL;
+  const registryAddress = opts.registryAddress ?? process.env.VALIDATION_REGISTRY_ADDRESS;
 
-  const rpcUrl = process.env.RPC_URL;
   if (!rpcUrl) {
-    console.error("Missing RPC_URL environment variable");
+    console.error("Missing RPC_URL environment variable (or pass --rpc-url)");
     process.exit(1);
   }
 
@@ -84,8 +66,8 @@ async function main(): Promise<void> {
     process.exit(1);
   }
 
-  const registryAddress = process.env.VALIDATION_REGISTRY_ADDRESS ?? addresses.validationRegistry;
-  if (!registryAddress || registryAddress === ZERO_ADDRESS) {
+  const resolvedRegistry = registryAddress ?? addresses.validationRegistry;
+  if (!resolvedRegistry || resolvedRegistry === ZERO_ADDRESS) {
     console.error(
       "Validation Registry is not deployed on this network (address is zero). " +
         "Set VALIDATION_REGISTRY_ADDRESS to a deployed contract address, or use a network with a deployed registry."
@@ -94,10 +76,10 @@ async function main(): Promise<void> {
   }
 
   const provider = new JsonRpcProvider(rpcUrl);
-  const registry = new Contract(registryAddress, VALIDATION_REGISTRY_ABI, provider);
+  const registry = new Contract(resolvedRegistry, VALIDATION_REGISTRY_ABI, provider);
 
   console.log(`\nTrust snapshot for agentId=${agentId}`);
-  console.log(`Network: ${net}, Registry: ${registryAddress}\n`);
+  console.log(`Network: ${net}, Registry: ${resolvedRegistry}\n`);
 
   try {
     const getSummaryFn = registry.getFunction("getSummary");
@@ -119,7 +101,7 @@ async function main(): Promise<void> {
     console.log(`Average score (0-100): ${averageResponse}`);
 
     const requestHashes = (await getAgentValidationsFn(agentId)) as string[];
-    const routerHttpUrl = process.env.ROUTER_HTTP_URL;
+    const routerHttpUrl = opts.routerHttpUrl ?? process.env.ROUTER_HTTP_URL;
     console.log(`\n--- Validation request hashes (${requestHashes.length}) ---`);
     if (requestHashes.length === 0) {
       console.log("(none)");
@@ -147,4 +129,45 @@ async function main(): Promise<void> {
   }
 }
 
-main();
+export async function runTrust(opts: TrustOptions): Promise<void> {
+  await main(opts);
+}
+
+function parseArgs(): TrustOptions {
+  const args = process.argv.slice(2);
+  let agentId: number | undefined;
+  let validatorAddress: string | undefined;
+  let network: string | undefined;
+
+  for (let i = 0; i < args.length; i++) {
+    if (args[i] === "--agent-id" && args[i + 1] !== undefined) {
+      agentId = parseInt(args[i + 1]!, 10);
+      i++;
+    } else if (args[i] === "--validator" && args[i + 1] !== undefined) {
+      validatorAddress = args[i + 1];
+      i++;
+    } else if (args[i] === "--network" && args[i + 1] !== undefined) {
+      network = args[i + 1];
+      i++;
+    }
+  }
+
+  if (agentId === undefined || Number.isNaN(agentId) || agentId < 0) {
+    console.error("Usage: wach trust --agent-id <number> [--validator <address>] [--network <network>]");
+    process.exit(1);
+  }
+
+  const out: TrustOptions = { agentId };
+  if (validatorAddress !== undefined) out.validatorAddress = validatorAddress;
+  if (network !== undefined) out.network = network;
+  return out;
+}
+
+const __filename = fileURLToPath(import.meta.url);
+const isMain = process.argv[1] && resolve(process.argv[1]) === resolve(__filename);
+if (isMain) {
+  runTrust(parseArgs()).catch((err) => {
+    console.error(err);
+    process.exit(1);
+  });
+}

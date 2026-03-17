@@ -91,7 +91,28 @@ flowchart TD
 3. **submit-onchain** — Call `validationRequest`; the router processes and posts the score.
 4. **trust** — Query the agent’s validation count and average score.
 
-Run the four steps below in order. Have the router running (step 2) before you run submit-onchain (step 3).
+You can use the **Wach CLI** for steps 1, 3, and 4 (see below), or the npm scripts. Run the four steps in order. Have the router running (step 2) before you run submit (step 3).
+
+#### Wach CLI
+
+After `npm run build`, run the CLI via the npm script or npx (from the project directory):
+
+```bash
+# Register a new agent (get an agent ID)
+npm run wach -- register
+# Or: npx wach register
+# With flags: npm run wach -- register --rpc-url <url> --registry <address> --private-key <key>
+
+# Submit a validation request (router must be running)
+npm run wach -- submit --agent-id <id>
+# Or: npx wach submit --agent-id 123 --router-url http://localhost:3000
+
+# Query trust snapshot for an agent
+npm run wach -- trust --agent-id <id>
+# Or: npx wach trust --agent-id 123 --validator 0x... --network base-sepolia
+```
+
+To use the `wach` command directly, run `npm link` in the project once. Use `npm run wach -- --help` and `npm run wach -- <command> --help` for all options. Env vars (e.g. `RPC_URL`, `REGISTRY_ADDRESS`, `PRIVATE_KEY`) are used when flags are not provided.
 
 **Step 1 — Register an agent**
 
@@ -102,6 +123,7 @@ export RPC_URL="https://sepolia.base.org"
 export REGISTRY_ADDRESS="0x..."   # Validation Registry
 export PRIVATE_KEY="0x..."        # wallet that will own the agent (and later call validationRequest)
 npm run register-agent
+# Or: wach register
 ```
 
 You’ll see something like: `Agent ID: 123` and `Owner: 0x...`. Note the agent ID for the next step.
@@ -125,6 +147,7 @@ export AGENT_ID=123               # from step 1
 export SUBMIT_PRIVATE_KEY="0x..." # same wallet that owns agent 123 (step 1)
 export ROUTER_ADDRESS="0x..."     # same as in step 2
 npm run submit-onchain
+# Or: wach submit --agent-id 123
 ```
 
 **Step 4 — Get the trust score for the agent**
@@ -135,6 +158,7 @@ After the router has processed the request and submitted `validationResponse`:
 export RPC_URL="https://sepolia.base.org"
 export VALIDATION_REGISTRY_ADDRESS="0x..."   # or REGISTRY_ADDRESS
 npm run trust -- --agent-id 123
+# Or: wach trust --agent-id 123
 ```
 
 Optional: `--validator 0x...` (your `ROUTER_ADDRESS`) to filter by validator.
@@ -159,11 +183,12 @@ Optional: `--validator 0x...` (your `ROUTER_ADDRESS`) to filter by validator.
 
 ```
 src/
+  cli.ts           # Wach CLI entry (register, submit, trust)
   types/           # ValidationPayload, Receipt, VerifierResult
   contracts/       # Validation Registry ABI, network addresses
   verifiers/       # IVerifier, integrity verifier, swap@1 verifier, registry
   router/          # processValidationRequest, event listener, Express app
-  trust/           # Trust snapshot CLI
+  trust/           # Trust snapshot CLI (runTrust)
   utils/            # hash, storage, sybil (Identity check, rate limit)
   config.ts        # Env-based config
   index.ts         # Entry (starts router)

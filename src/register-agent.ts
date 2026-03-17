@@ -12,10 +12,19 @@
  */
 
 import "dotenv/config";
-import { Wallet, JsonRpcProvider, Contract } from "ethers";
+import { resolve } from "node:path";
+import { fileURLToPath } from "node:url";
+import { Wallet, JsonRpcProvider, Contract, type ContractTransactionReceipt } from "ethers";
 import { VALIDATION_REGISTRY_ABI, IDENTITY_REGISTRY_ABI } from "./contracts/abi.js";
+import { withRetryOnRateLimit } from "./utils/retry.js";
 
 const ZERO_ADDRESS = "0x0000000000000000000000000000000000000000";
+
+export interface RegisterAgentOptions {
+  rpcUrl?: string;
+  registryAddress?: string;
+  privateKey?: string;
+}
 
 function requireEnv(name: string): string {
   const v = process.env[name];
@@ -23,17 +32,23 @@ function requireEnv(name: string): string {
   return v;
 }
 
-async function main(): Promise<void> {
-  const rpcUrl = requireEnv("RPC_URL");
-  const registryAddress = requireEnv("REGISTRY_ADDRESS");
-  const privateKey = process.env.REGISTER_PRIVATE_KEY ?? process.env.PRIVATE_KEY;
-  if (!privateKey) throw new Error("Set REGISTER_PRIVATE_KEY or PRIVATE_KEY");
+function getOptions(opts?: RegisterAgentOptions) {
+  return {
+    rpcUrl: opts?.rpcUrl ?? requireEnv("RPC_URL"),
+    registryAddress: opts?.registryAddress ?? requireEnv("REGISTRY_ADDRESS"),
+    privateKey: opts?.privateKey ?? process.env.REGISTER_PRIVATE_KEY ?? process.env.PRIVATE_KEY ?? undefined,
+  };
+}
 
-  const provider = new JsonRpcProvider(rpcUrl);
-  const signer = new Wallet(privateKey, provider);
+export async function runRegisterAgent(opts?: RegisterAgentOptions): Promise<void> {
+  const resolved = getOptions(opts);
+  if (!resolved.privateKey) throw new Error("Set REGISTER_PRIVATE_KEY or PRIVATE_KEY (or pass --private-key)");
+
+  const provider = new JsonRpcProvider(resolved.rpcUrl);
+  const signer = new Wallet(resolved.privateKey, provider);
 
   const validationRegistry = new Contract(
-    registryAddress,
+    resolved.registryAddress,
     VALIDATION_REGISTRY_ABI,
     provider
   );
@@ -54,7 +69,9 @@ async function main(): Promise<void> {
 
   const tx = await registerFn();
   console.log("Register tx sent:", tx.hash);
-  const receipt = await tx.wait(1);
+  const receipt = await withRetryOnRateLimit(
+    (): Promise<ContractTransactionReceipt | null> => tx.wait(1)
+  );
   if (!receipt) throw new Error("Tx not confirmed");
 
   // Parse Transfer(from, to, tokenId) from Identity Registry logs.
@@ -87,10 +104,18 @@ async function main(): Promise<void> {
   console.log("  Agent ID:", agentId.toString());
   console.log("  Owner:  ", signer.address);
   console.log("");
-  console.log("Next: AGENT_ID=" + agentId.toString() + " SUBMIT_PRIVATE_KEY=<same key> npm run submit-onchain");
+  console.log("Next: wach submit --agent-id " + agentId.toString());
 }
 
-main().catch((err) => {
-  console.error(err);
-  process.exit(1);
-});
+async function main(): Promise<void> {
+  await runRegisterAgent();
+}
+
+const __filename = fileURLToPath(import.meta.url);
+const isMain = process.argv[1] && resolve(process.argv[1]) === resolve(__filename);
+if (isMain) {
+  main().catch((err) => {
+    console.error(err);
+    process.exit(1);
+  });
+}

@@ -24,19 +24,30 @@
 
 import "dotenv/config";
 import http from "node:http";
+import { resolve } from "node:path";
+import { fileURLToPath } from "node:url";
 import { Wallet, JsonRpcProvider, Contract } from "ethers";
 import { Mandate, caip10 } from "@quillai-network/mandates-core";
 import { computeHash } from "./router/payload.js";
 import { VALIDATION_REGISTRY_ABI, IDENTITY_REGISTRY_ABI } from "./contracts/abi.js";
+import { withRetryOnRateLimit } from "./utils/retry.js";
 import type { ValidationPayload, Receipt } from "./types/index.js";
 
 const ZERO_ADDRESS = "0x0000000000000000000000000000000000000000";
 
-const PAYLOAD_PORT = parseInt(process.env.PAYLOAD_PORT ?? "3999", 10);
-const AGENT_ID = parseInt(process.env.AGENT_ID ?? "1983", 10);
-const ROUTER_HTTP_URL = process.env.ROUTER_HTTP_URL ?? "http://localhost:3000";
 const POLL_INTERVAL_MS = 800;
 const POLL_TIMEOUT_MS = 60_000; // stop polling after 60s
+
+export interface SubmitOnchainOptions {
+  rpcUrl?: string;
+  registryAddress?: string;
+  routerAddress?: string;
+  privateKey?: string;
+  agentId?: number;
+  payloadPort?: number;
+  routerHttpUrl?: string;
+  requestUri?: string;
+}
 
 function requireEnv(name: string): string {
   const v = process.env[name];
@@ -44,12 +55,25 @@ function requireEnv(name: string): string {
   return v;
 }
 
-async function main(): Promise<void> {
-  const rpcUrl = requireEnv("RPC_URL");
-  const registryAddress = requireEnv("REGISTRY_ADDRESS");
-  const routerAddress = requireEnv("ROUTER_ADDRESS");
-  const privateKey = process.env.SUBMIT_PRIVATE_KEY ?? process.env.PRIVATE_KEY;
-  if (!privateKey) throw new Error("Set SUBMIT_PRIVATE_KEY or PRIVATE_KEY (wallet that will call validationRequest)");
+function getOptions(opts?: SubmitOnchainOptions) {
+  const payloadPort = opts?.payloadPort ?? parseInt(process.env.PAYLOAD_PORT ?? "3999", 10);
+  const agentId = opts?.agentId ?? parseInt(process.env.AGENT_ID ?? "1983", 10);
+  const routerHttpUrl = opts?.routerHttpUrl ?? process.env.ROUTER_HTTP_URL ?? "http://localhost:3000";
+  return {
+    rpcUrl: opts?.rpcUrl ?? requireEnv("RPC_URL"),
+    registryAddress: opts?.registryAddress ?? requireEnv("REGISTRY_ADDRESS"),
+    routerAddress: opts?.routerAddress ?? requireEnv("ROUTER_ADDRESS"),
+    privateKey: opts?.privateKey ?? process.env.SUBMIT_PRIVATE_KEY ?? process.env.PRIVATE_KEY ?? undefined,
+    agentId,
+    payloadPort,
+    routerHttpUrl,
+    requestUri: opts?.requestUri ?? process.env.REQUEST_URI ?? undefined,
+  };
+}
+
+export async function runSubmitOnchain(opts?: SubmitOnchainOptions): Promise<void> {
+  const o = getOptions(opts);
+  if (!o.privateKey) throw new Error("Set SUBMIT_PRIVATE_KEY or PRIVATE_KEY (or pass --private-key)");
 
   const client = Wallet.createRandom();
   const server = Wallet.createRandom();
@@ -100,7 +124,7 @@ async function main(): Promise<void> {
   };
 
   const payload: ValidationPayload = {
-    agentId: AGENT_ID,
+    agentId: o.agentId,
     mandate: mandateJson as ValidationPayload["mandate"],
     receipt,
   };
@@ -109,13 +133,10 @@ async function main(): Promise<void> {
   const rawPayload = JSON.stringify(payload, null, 2);
   const requestHash = computeHash(rawPayload);
 
-  // requestHash is 0x + 64 hex (SHA256). Contract expects bytes32.
-  // Use REQUEST_URI env to pass a public URL (e.g. IPFS) when router runs elsewhere.
-  const requestURI =
-    process.env.REQUEST_URI ?? `http://localhost:${PAYLOAD_PORT}/payload.json`;
+  const requestURI = o.requestUri ?? `http://localhost:${o.payloadPort}/payload.json`;
 
   let serverInstance: http.Server | null = null;
-  if (!process.env.REQUEST_URI) {
+  if (!o.requestUri) {
     serverInstance = http.createServer((req, res) => {
       if (req.url === "/payload.json" || req.url === "/") {
         res.writeHead(200, { "Content-Type": "application/json" });
@@ -126,19 +147,19 @@ async function main(): Promise<void> {
       }
     });
     await new Promise<void>((resolve) => {
-      serverInstance!.listen(PAYLOAD_PORT, "127.0.0.1", () => resolve());
+      serverInstance!.listen(o.payloadPort, "127.0.0.1", () => resolve());
     });
-    console.log(`Payload server: http://localhost:${PAYLOAD_PORT}/payload.json`);
+    console.log(`Payload server: http://localhost:${o.payloadPort}/payload.json`);
   } else {
     console.log(`Using REQUEST_URI: ${requestURI}`);
   }
 
   console.log(`Request hash (SHA256): ${requestHash}`);
-  console.log(`Agent ID: ${AGENT_ID}, Router: ${routerAddress}\n`);
+  console.log(`Agent ID: ${o.agentId}, Router: ${o.routerAddress}\n`);
 
-  const provider = new JsonRpcProvider(rpcUrl);
-  const signer = new Wallet(privateKey, provider);
-  const registry = new Contract(registryAddress, VALIDATION_REGISTRY_ABI, signer);
+  const provider = new JsonRpcProvider(o.rpcUrl);
+  const signer = new Wallet(o.privateKey, provider);
+  const registry = new Contract(o.registryAddress, VALIDATION_REGISTRY_ABI, signer);
 
   // Validation Registry only allows the owner of agentId (in Identity Registry) to call validationRequest.
   const getIdentityRegistry = registry.getFunction("getIdentityRegistry");
@@ -154,10 +175,10 @@ async function main(): Promise<void> {
       if (ownerOfFn) {
         let owner: string;
         try {
-          owner = (await ownerOfFn(AGENT_ID)) as string;
+          owner = (await ownerOfFn(o.agentId)) as string;
         } catch {
           throw new Error(
-            `Agent ID ${AGENT_ID} is not registered in the Identity Registry. ` +
+            `Agent ID ${o.agentId} is not registered in the Identity Registry. ` +
               `Register first: call register() on the Identity Registry at ${identityRegistryAddress} ` +
               `with the wallet you use for SUBMIT_PRIVATE_KEY, then set AGENT_ID to the returned id.`
           );
@@ -166,17 +187,17 @@ async function main(): Promise<void> {
         const signerNorm = signer.address.toLowerCase();
         if (!ownerNorm || ownerNorm === ZERO_ADDRESS.toLowerCase()) {
           throw new Error(
-            `Agent ID ${AGENT_ID} has no owner in the Identity Registry. Register an agent first (call register()).`
+            `Agent ID ${o.agentId} has no owner in the Identity Registry. Register an agent first (call register()).`
           );
         }
         if (ownerNorm !== signerNorm) {
           throw new Error(
-            `Only the owner of agentId ${AGENT_ID} can call validationRequest. ` +
+            `Only the owner of agentId ${o.agentId} can call validationRequest. ` +
               `Owner is ${owner}. Your signer is ${signer.address}. ` +
               `Set SUBMIT_PRIVATE_KEY to the owner wallet, or register a new agent with your wallet and use that AGENT_ID.`
           );
         }
-        console.log(`Agent ID ${AGENT_ID} owner check passed (${signer.address}).`);
+        console.log(`Agent ID ${o.agentId} owner check passed (${signer.address}).`);
       }
     }
   }
@@ -184,13 +205,16 @@ async function main(): Promise<void> {
   const validationRequestFn = registry.getFunction("validationRequest");
   if (!validationRequestFn) throw new Error("validationRequest not on contract");
 
-  const tx = await validationRequestFn(routerAddress, AGENT_ID, requestURI, requestHash);
+  const tx = await withRetryOnRateLimit(() =>
+    validationRequestFn(o.routerAddress, o.agentId, requestURI, requestHash)
+  );
   console.log("Tx sent:", tx.hash);
-  const receiptTx = await tx.wait(1).catch(() => null);
+  type WaitResult = Awaited<ReturnType<typeof tx.wait>>;
+  const receiptTx: WaitResult | null = await withRetryOnRateLimit((): Promise<WaitResult> => tx.wait(1)).catch(() => null);
   if (receiptTx) console.log("Confirmed in block:", receiptTx.blockNumber);
 
   const normalizedHash = requestHash.toLowerCase();
-  const responseUrl = `${ROUTER_HTTP_URL.replace(/\/$/, "")}/responses/${encodeURIComponent(normalizedHash)}`;
+  const responseUrl = `${o.routerHttpUrl.replace(/\/$/, "")}/responses/${encodeURIComponent(normalizedHash)}`;
 
   if (serverInstance) {
     console.log("\nWaiting for router to fetch payload and post response...");
@@ -215,14 +239,22 @@ async function main(): Promise<void> {
       if (r.tag != null) console.log("Tag:", r.tag);
       if (r.responseURI != null) console.log("Response URI:", r.responseURI);
     } else {
-      console.log("Timeout waiting for router response. Check router is running and query later: npm run trust -- --agent-id " + AGENT_ID);
+      console.log("Timeout waiting for router response. Check router is running and query later: wach trust --agent-id " + o.agentId);
     }
   } else {
-    console.log("Payload served via REQUEST_URI. Query score: npm run trust -- --agent-id " + AGENT_ID);
+    console.log("Payload served via REQUEST_URI. Query score: wach trust --agent-id " + o.agentId);
   }
 }
 
-main().catch((err) => {
-  console.error(err);
-  process.exit(1);
-});
+async function main(): Promise<void> {
+  await runSubmitOnchain();
+}
+
+const __filename = fileURLToPath(import.meta.url);
+const isMain = process.argv[1] && resolve(process.argv[1]) === resolve(__filename);
+if (isMain) {
+  main().catch((err) => {
+    console.error(err);
+    process.exit(1);
+  });
+}
